@@ -21,6 +21,7 @@ Counts: **High 3, Medium 8, Low 10.** (Verified means I ran it or read the exact
 ## High
 
 **H1. Insecure default `SESSION_SECRET`, silently accepted in production.**
+> **RESOLVED.** `server/src/config.ts:46-54` rejects unset, placeholder-matching and sub-32-char secrets; `config.ts:73-79` throws when `isStrict` (production or demo off). The dev-only ephemeral secret is limited to non-strict deployments (`config.ts:59-80`). `server/src/google/crypto.ts:3,12` derives the token key with HKDF-SHA-256 (fixed salt, not a random per-deployment salt; the review allowed "or HKDF").
 `server/src/config.ts:148` falls back to `'dev-insecure-session-secret-change-me'`. `google/config.ts:59` only checks the length is at least 16, and the fallback is longer than that. The `.env.example` placeholder `change-me-to-32+-random-chars` also passes.
 - Verified: `buildApp({nodeEnv:'production'})` with no secret starts normally.
 - Why it matters: the token-encryption key becomes a publicly known constant, so a leaked DB exposes Google refresh tokens.
@@ -32,6 +33,7 @@ Counts: **High 3, Medium 8, Low 10.** (Verified means I ran it or read the exact
 - Fix: require signature verification whenever `demoMode` is false, and refuse to start when `demoMode` is false and the base is not Google. Require `nonce` and `email_verified === true` before email-linking (`oauth.ts:368`, `idtoken.ts`).
 
 **H3. Two consecutive offline edits of the same reminder lose the second edit.**
+> **STILL OPEN.** `web/src/store.ts:365` still stamps `version: patch.version ?? cur?.version` on queued PATCHes, and the replay path (`store.ts:186-190`) still drops non-network errors.
 `store.ts:295` stamps each queued PATCH with `version: cur.version`, and optimistic updates never bump the version. On replay the first PATCH bumps the server version, so the second gets 409. `store.ts:186-190` then treats every non-network error as permanent, toasts and drops it.
 - Why it matters: silent data loss on the core offline promise.
 - Fix: on flush, rewrite queued versions from each PATCH response, or send offline patches without `version` (last-writer-wins) and only use it for online edits. Also see M6 (401 and 5xx are dropped the same way).
@@ -51,9 +53,11 @@ Verified for a daily 02:30 America/New_York reminder: Mar 7 07:30Z -> Mar 8 06:3
 - Fix: prune expired sessions on an interval, reuse or replace an existing session on login, cap per-IP creates, and add rate limiting on the `/auth/*` and `/demo/*` routes.
 
 **M4. Session fixation and rotation.**
+> **RESOLVED.** `server/src/session.ts:32-35` deletes the browser's prior session row and inserts a fresh id on every login; `server/src/google/oauth.ts:185` calls `startSession` after the OAuth callback.
 `oauth.ts:463` keeps the existing session id when it already maps to the same user, so a pre-login session id survives authentication. Rotate the session on every successful login and delete the old row.
 
 **M5. No security headers on the static and API server.**
+> **RESOLVED (CSP and framing).** `server/src/app.ts:25-29` sets a CSP with `frame-ancestors 'none'`, `object-src 'none'` and `form-action 'self'`; `app.ts:213` applies a per-document CSP to served HTML. Not verified in code: `X-Content-Type-Options`, `Referrer-Policy` and HSTS (no matches in `server/src`), so those parts of the finding remain open.
 The response headers on `/api/health` are only vary, content-type and date (verified). There is no CSP, `X-Frame-Options` or `frame-ancestors`, `X-Content-Type-Options`, `Referrer-Policy` or HSTS. The app is frameable, which is a clickjacking risk for the one-click "complete/delete" UI.
 - Fix: add `@fastify/helmet` or an `onSend` hook with a tight CSP (`default-src 'self'; img-src 'self' https://*.googleusercontent.com data:`).
 
