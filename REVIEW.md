@@ -33,7 +33,7 @@ Counts: **High 3, Medium 8, Low 10.** (Verified means I ran it or read the exact
 - Fix: require signature verification whenever `demoMode` is false, and refuse to start when `demoMode` is false and the base is not Google. Require `nonce` and `email_verified === true` before email-linking (`oauth.ts:368`, `idtoken.ts`).
 
 **H3. Two consecutive offline edits of the same reminder lose the second edit.**
-> **STILL OPEN.** `web/src/store.ts:365` still stamps `version: patch.version ?? cur?.version` on queued PATCHes, and the replay path (`store.ts:186-190`) still drops non-network errors.
+> **RESOLVED.** `web/src/flush.ts:46` rewrites each queued PATCH with the latest server version, `flush.ts:50` records it from every response, and `flush.ts:56-61` rebases on 409 instead of dropping; 401/429/5xx halt and keep the op (`flush.ts:54-55`). `store.ts:246` replays through `processQueue`. Tests: `tests/unit/offline-flush.test.ts` "two consecutive offline edits of the same reminder both apply" and "rebases onto the latest server version on 409".
 `store.ts:295` stamps each queued PATCH with `version: cur.version`, and optimistic updates never bump the version. On replay the first PATCH bumps the server version, so the second gets 409. `store.ts:186-190` then treats every non-network error as permanent, toasts and drops it.
 - Why it matters: silent data loss on the core offline promise.
 - Fix: on flush, rewrite queued versions from each PATCH response, or send offline patches without `version` (last-writer-wins) and only use it for online edits. Also see M6 (401 and 5xx are dropped the same way).
@@ -57,7 +57,7 @@ Verified for a daily 02:30 America/New_York reminder: Mar 7 07:30Z -> Mar 8 06:3
 `oauth.ts:463` keeps the existing session id when it already maps to the same user, so a pre-login session id survives authentication. Rotate the session on every successful login and delete the old row.
 
 **M5. No security headers on the static and API server.**
-> **RESOLVED (CSP and framing).** `server/src/app.ts:25-29` sets a CSP with `frame-ancestors 'none'`, `object-src 'none'` and `form-action 'self'`; `app.ts:213` applies a per-document CSP to served HTML. Not verified in code: `X-Content-Type-Options`, `Referrer-Policy` and HSTS (no matches in `server/src`), so those parts of the finding remain open.
+> **RESOLVED.** CSP at `server/src/app.ts:25-29` and per-document at `app.ts:213`; `X-Content-Type-Options: nosniff` (`app.ts:95`), `Referrer-Policy: no-referrer` (`app.ts:97`, stricter than strict-origin-when-cross-origin), HSTS in production (`app.ts:100`). Tests: `tests/integration/server-hardening.test.ts:30,35,64`.
 The response headers on `/api/health` are only vary, content-type and date (verified). There is no CSP, `X-Frame-Options` or `frame-ancestors`, `X-Content-Type-Options`, `Referrer-Policy` or HSTS. The app is frameable, which is a clickjacking risk for the one-click "complete/delete" UI.
 - Fix: add `@fastify/helmet` or an `onSend` hook with a tight CSP (`default-src 'self'; img-src 'self' https://*.googleusercontent.com data:`).
 
